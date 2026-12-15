@@ -1,0 +1,29 @@
+//! Catálogo de anime (AniList): en emisión, hoy, búsqueda y explorador.
+
+use crate::metadata::anilist::{
+    fetch_airing_anime, fetch_catalog_page, fetch_today_airing_anime, search_anime_anilist, AnimeItem,
+};
+
+#[tauri::command]
+pub async fn get_airing_anime() -> Result<Vec<AnimeItem>, String> {
+    fetch_airing_anime().await
+}
+#[tauri::command]
+pub async fn search_anime(query: String) -> Result<Vec<AnimeItem>, String> {
+    search_anime_anilist(&query).await
+}
+#[tauri::command]
+pub async fn get_today_anime() -> Result<Vec<AnimeItem>, String> {
+    fetch_today_airing_anime().await
+}
+
+#[tauri::command]
+pub async fn get_catalog_page(
+    page: i32,
+    genre: String,
+    sort: String,
+    year: Option<String>,
+    format: Option<String>,
+) -> Result<Vec<AnimeItem>, String> {
+    fetch_catalog_page(page, 25, genre, sort, year, format).await
+}
