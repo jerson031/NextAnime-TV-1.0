@@ -1,0 +1,18 @@
+node_modules/
+src-tauri/target/
+src-tauri/bin/*.exe
+src-tauri/bin/*.dll
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/buildSrc/.gradle/
+src-tauri/gen/android/app/build/
+*.apk
+*.idsig
+*.keystore
+.env
+.env.*
+
+# Logs y volcados de depuración (no subir: pueden traer rutas, claves o datos personales)
+*.log
+/*.txt
+/src-tauri/*.txt
+_to_delete/
