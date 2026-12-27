@@ -34,3 +34,12 @@ pub async fn get_catalog_page(
 pub async fn get_anime_detail(id: i32) -> Result<AnimeDetail, String> {
     fetch_anime_detail(id).await
 }
+
+/// Fotos y títulos de episodios de respaldo (Kitsu), para cuando AniList no trae ninguna.
+/// Nunca da error: si Kitsu falla o no tiene el anime, devuelve una lista vacía.
+#[tauri::command]
+pub async fn get_episode_thumbs_extra(
+    id: i32,
+) -> Result<Vec<crate::metadata::anilist::EpisodeThumb>, String> {
+    Ok(crate::metadata::kitsu::fetch_episode_thumbs(id).await)
+}

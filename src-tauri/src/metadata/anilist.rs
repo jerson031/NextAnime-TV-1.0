@@ -926,6 +926,9 @@ fn parse_episode_title(raw: &str) -> Option<(i32, String)> {
 fn build_episode_thumbs(list: Vec<StreamingEp>) -> Vec<EpisodeThumb> {
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<EpisodeThumb> = Vec::new();
+    // AniList a veces junta en una ficha los episodios de varias temporadas: el mismo número
+    // aparece dos veces con fotos distintas. En ese caso la lista no es confiable.
+    let mut mixed = false;
     for e in list {
         let thumb = e.thumbnail.unwrap_or_default();
         if thumb.trim().is_empty() {
@@ -934,9 +937,21 @@ fn build_episode_thumbs(list: Vec<StreamingEp>) -> Vec<EpisodeThumb> {
         if let Some((number, title)) = e.title.as_deref().and_then(parse_episode_title) {
             if seen.insert(number) {
                 out.push(EpisodeThumb { number, title, thumbnail: thumb });
+            } else if out.iter().any(|x| x.number == number && x.thumbnail != thumb) {
+                mixed = true;
             }
         }
     }
+    if mixed {
+        // Mejor sin fotos (la ficha pide el respaldo de Kitsu) que con las de otra temporada
+        return Vec::new();
+    }
+    // Una misma foto en 3 o más episodios es una imagen de relleno, no del episodio
+    let mut uses: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for e in &out {
+        *uses.entry(e.thumbnail.clone()).or_insert(0) += 1;
+    }
+    out.retain(|e| uses.get(&e.thumbnail).copied().unwrap_or(0) < 3);
     out.sort_by_key(|e| e.number);
     out
 }
@@ -1200,7 +1215,7 @@ mod tests {
         let list = vec![
             StreamingEp { title: Some("Episode 2 - B".into()), thumbnail: Some("b".into()) },
             StreamingEp { title: Some("Episode 1 - A".into()), thumbnail: Some("a".into()) },
-            StreamingEp { title: Some("Episode 2 - B otra vez".into()), thumbnail: Some("b2".into()) },
+            StreamingEp { title: Some("Episode 2 - B otra vez".into()), thumbnail: Some("b".into()) },
             StreamingEp { title: Some("Episode 3 - C".into()), thumbnail: None },
             StreamingEp { title: Some("Trailer".into()), thumbnail: Some("t".into()) },
         ];
@@ -1209,6 +1224,30 @@ mod tests {
         assert_eq!(out[0], EpisodeThumb { number: 1, title: "A".into(), thumbnail: "a".into() });
         assert_eq!(out[1].number, 2);
         assert_eq!(out[1].thumbnail, "b");
+    }
+
+    #[test]
+    fn episode_thumbs_mixed_seasons_are_discarded() {
+        // Mismo número con fotos distintas = dos temporadas mezcladas: no se usa nada
+        let list = vec![
+            StreamingEp { title: Some("Episode 1 - A".into()), thumbnail: Some("a1".into()) },
+            StreamingEp { title: Some("Episode 2 - B".into()), thumbnail: Some("b1".into()) },
+            StreamingEp { title: Some("Episode 1 - Otra".into()), thumbnail: Some("a2".into()) },
+        ];
+        assert!(build_episode_thumbs(list).is_empty());
+    }
+
+    #[test]
+    fn episode_thumbs_repeated_photo_is_dropped() {
+        let list = vec![
+            StreamingEp { title: Some("Episode 1 - A".into()), thumbnail: Some("x".into()) },
+            StreamingEp { title: Some("Episode 2 - B".into()), thumbnail: Some("x".into()) },
+            StreamingEp { title: Some("Episode 3 - C".into()), thumbnail: Some("x".into()) },
+            StreamingEp { title: Some("Episode 4 - D".into()), thumbnail: Some("d".into()) },
+        ];
+        let out = build_episode_thumbs(list);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].number, 4);
     }
 
     fn node_json(id: i32, format: &str, adult: bool) -> serde_json::Value {

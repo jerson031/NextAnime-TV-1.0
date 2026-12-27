@@ -432,6 +432,8 @@ mod desktop {
 
         // Modo "Audio latino" (se consume: vale solo para este arranque del reproductor)
         let latino = super::take_latino_audio();
+        // Si el usuario cancela mientras se preparan subtítulos o descargas, no se abre el reproductor
+        let play_gen = crate::play_gen_now();
 
         stop_mpv_player();
 
@@ -603,6 +605,10 @@ mod desktop {
             &ipc_arg,
             &media_title_arg,
         ];
+
+        if !crate::play_gen_alive(play_gen) {
+            return Err(crate::PLAY_CANCELLED.to_string());
+        }
 
         let mut spawned_child: Option<Child> = None;
         let mut last_error = String::new();

@@ -475,6 +475,7 @@ async fn play_and_save_source(
     media_format: Option<String>,
     audio_mode: Option<String>,
 ) -> Result<String, String> {
+    let play_id = play_gen_begin();
     let search_titles = build_search_titles(&title, &title_romaji, synonyms);
     let movie_titles = movie_titles_for(&media_format, &search_titles);
     let (target_season, _) = resolve_target_season(anilist_id, &search_titles);
@@ -485,6 +486,9 @@ async fn play_and_save_source(
         Some(u) => u.clone(),
         None => resolve_link_for(&magnet, episode + ep_off, target_season, movie_titles.as_deref()).await?,
     };
+    if !play_gen_alive(play_id) {
+        return Err(PLAY_CANCELLED.to_string());
+    }
     // TorBox confirma si el torrent trae varios episodios (pack), aunque el título no lo diga
     let is_pack = direct.is_none() && last_pack_episode_files() >= 3;
     let full_title = format!("{} - Episodio {}", title, episode);
@@ -542,9 +546,13 @@ async fn play_beatz_hit(
     search_titles: Vec<String>,
     episode: i32,
     anilist_id: i32,
+    play_id: u64,
 ) -> Result<PlayEpisodeResponse, String> {
     let opt = beatz_option(hit);
     let full_title = format!("{} - Episodio {}", title, episode);
+    if !play_gen_alive(play_id) {
+        return Err(PLAY_CANCELLED.to_string());
+    }
     set_osd_window_mode(window, true);
     if let Err(e) = launch_mpv_player(
         window.clone(),
@@ -597,6 +605,7 @@ async fn play_anime_episode(
     year: Option<i32>,
     media_format: Option<String>,
 ) -> Result<PlayEpisodeResponse, String> {
+    let play_id = play_gen_begin();
     let search_titles = build_search_titles(&title, &title_romaji, synonyms.clone());
     let movie_titles = movie_titles_for(&media_format, &search_titles);
     // El modo "Audio latino" solo lo arma la elección manual en el selector
@@ -618,6 +627,9 @@ async fn play_anime_episode(
                 resolve_link_for(&saved.magnet, episode + ep_off, target_season, movie_titles.as_deref()).await
             }
         };
+        if !play_gen_alive(play_id) {
+            return Err(PLAY_CANCELLED.to_string());
+        }
         if let Ok(stream_url) = saved_url {
             let full_title = format!("{} - Episodio {}", title, episode);
             set_osd_window_mode(&window, true);
@@ -650,6 +662,9 @@ async fn play_anime_episode(
     } else {
         search_episode_sources_torbox(title.clone(), title_romaji, synonyms, episode, year).await
     };
+    if !play_gen_alive(play_id) {
+        return Err(PLAY_CANCELLED.to_string());
+    }
     let candidates =
         match sources_res
         {
@@ -669,6 +684,7 @@ async fn play_anime_episode(
                         search_titles,
                         episode,
                         anilist_id,
+                        play_id,
                     )
                     .await;
                 }
@@ -704,6 +720,9 @@ async fn play_anime_episode(
             let mut candidates = candidates;
             if let Some(hit) = beatz_lookup(&search_titles, episode).await {
                 candidates.insert(0, beatz_option(&hit));
+            }
+            if !play_gen_alive(play_id) {
+                return Err(PLAY_CANCELLED.to_string());
             }
             return Ok(PlayEpisodeResponse {
                 status: "select_source".to_string(),
@@ -741,6 +760,7 @@ async fn play_anime_episode(
                         search_titles,
                         episode,
                         anilist_id,
+                        play_id,
                     )
                     .await;
                 }
@@ -759,6 +779,9 @@ async fn play_anime_episode(
             }
             Err(e) => return Err(e),
         };
+    if !play_gen_alive(play_id) {
+        return Err(PLAY_CANCELLED.to_string());
+    }
     let is_pack = last_pack_episode_files() >= 3;
     let full_title = format!("{} - Episodio {}", title, episode);
     set_osd_window_mode(&window, true);
@@ -812,7 +835,11 @@ async fn play_direct_magnet(
     magnet: String,
     custom_title: String,
 ) -> Result<String, String> {
+    let play_id = play_gen_begin();
     let stream_url = resolve_direct_link(&keys::torbox(), &magnet, 1, 1).await?;
+    if !play_gen_alive(play_id) {
+        return Err(PLAY_CANCELLED.to_string());
+    }
 
     launch_mpv_player(
         window.clone(),
@@ -833,6 +860,26 @@ async fn play_direct_magnet(
 pub fn debug_log_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| cfg!(debug_assertions) || std::env::var_os("NEXTANIME_DEBUG").is_some())
+}
+
+/// Contador de intentos de reproducción. Cada intento nuevo y cada cancelación lo suben; un intento
+/// que ve un número distinto al suyo fue cancelado (o reemplazado por otro) y debe parar sin abrir
+/// el reproductor. Así "Cancelar" detiene también la búsqueda y la preparación que siguen por debajo.
+static PLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Texto del error de un intento cancelado (la pantalla lo reconoce por "cancelada" y no avisa)
+pub(crate) const PLAY_CANCELLED: &str = "Carga cancelada por el usuario.";
+
+pub(crate) fn play_gen_begin() -> u64 {
+    PLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+pub(crate) fn play_gen_cancel() {
+    PLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+pub(crate) fn play_gen_now() -> u64 {
+    PLAY_GEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+pub(crate) fn play_gen_alive(play_id: u64) -> bool {
+    PLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) == play_id
 }
 
 /// Clientes HTTP ya creados, uno por tiempo de espera. Un `Client` se puede clonar barato y
@@ -877,6 +924,8 @@ pub fn run() {
             season_map::init(app.handle());
             // Caché en disco de las consultas de AniList (en emisión, hoy, catálogo)
             metadata::anilist::init_cache(app.handle());
+            // Caché de fotos de episodios de respaldo (Kitsu)
+            metadata::kitsu::init_cache(app.handle());
             // SubDL (opcional): si existe subdl_api_key.txt en la carpeta de datos, se activa
             if let Ok(dir) = app.path().app_data_dir() {
                 if let Ok(key) = std::fs::read_to_string(dir.join("subdl_api_key.txt")) {
@@ -939,6 +988,7 @@ pub fn run() {
             commands::torbox_link::torbox_link_cancel,
             commands::catalog::get_airing_anime,
             commands::catalog::get_anime_detail,
+            commands::catalog::get_episode_thumbs_extra,
             commands::catalog::get_today_anime,
             play_anime_episode,
             search_latino_audio_sources,

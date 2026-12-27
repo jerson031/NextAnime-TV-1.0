@@ -1512,8 +1512,18 @@ function renderOsdEpisodes() {
     });
     list.appendChild(item);
   }
-  const cur = list.querySelector(".current");
-  if (cur) cur.scrollIntoView({ block: "center" });
+  centrarEpisodioActualOsd();
+}
+
+// Deja el episodio que se está reproduciendo en el centro de la lista (en series largas, la lista
+// empezaba arriba y había que buscarlo). Solo mueve la lista, no el resto de la pantalla.
+function centrarEpisodioActualOsd() {
+  const list = document.getElementById("osd-ep-list");
+  const cur = list && list.querySelector(".current");
+  if (!list || !cur || !list.clientHeight) return;
+  const delta = cur.getBoundingClientRect().top - list.getBoundingClientRect().top -
+    (list.clientHeight - cur.offsetHeight) / 2;
+  list.scrollTop = Math.max(0, list.scrollTop + delta);
 }
 
 function toggleOsdEpisodes(forceHide) {
@@ -1525,6 +1535,11 @@ function toggleOsdEpisodes(forceHide) {
     renderOsdEpisodes();
   }
   panel.classList.toggle("hidden", !show);
+  if (show) {
+    // El panel recién se hizo visible: ahora sí se puede medir y centrar el episodio actual
+    centrarEpisodioActualOsd();
+    requestAnimationFrame(centrarEpisodioActualOsd);
+  }
 }
 
 async function togglePcWindowMode() {
@@ -2143,6 +2158,58 @@ function formatCountdown(airingAtSecs) {
   return "en " + d + (d === 1 ? " día" : " días") + (dia ? " (" + dia + ")" : "");
 }
 
+// Quita los episodios con número mayor al total conocido del anime (son de otra temporada)
+function episodiosEnRango(list, anime) {
+  if (!Array.isArray(list)) return [];
+  const total = (anime && (anime.total_episodes || 0)) || 0;
+  if (total <= 0) return list;
+  return list.filter(function (e) { return e && e.number >= 1 && e.number <= total; });
+}
+
+// Película / OVA / especial de un solo episodio: tarjeta con su carátula en vez de un botón liso
+function decorateSingleCard(anime, kind) {
+  if (window.CR_LOW_END || !anime) return;
+  const grid = document.getElementById("detail-episodes-grid");
+  const btn = grid && grid.querySelector(".detail-ep-card");
+  if (!btn || btn.dataset.thumb === "1") return;
+  const src = anime.banner || anime.cover || anime.cover_small || "";
+  if (!src) return;
+  btn.textContent = "";
+  const img = document.createElement("img");
+  img.className = "ep-thumb";
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.alt = "";
+  img.src = src;
+  img.onerror = function () { img.style.visibility = "hidden"; };
+  const num = document.createElement("span");
+  num.className = "ep-num";
+  num.textContent = "▶\uFE0E " + kind.label;
+  const name = document.createElement("span");
+  name.className = "ep-title";
+  name.textContent = anime.title || "";
+  btn.appendChild(img);
+  btn.appendChild(num);
+  btn.appendChild(name);
+  btn.classList.add("with-thumb");
+  btn.dataset.thumb = "1";
+  grid.classList.add("with-thumbs");
+}
+
+async function cargarMiniaturasExtra(anime, token) {
+  if (window.CR_LOW_END || typeof invoke !== "function") return;
+  // Películas y series cortas no usan fotos de episodios: no se gasta una consulta
+  const total = anime.total_episodes || anime.aired_episodes || 0;
+  if (total > 0 && total < 3) return;
+  let eps = null;
+  try { eps = await invoke("get_episode_thumbs_extra", { id: anime.id }); } catch (_) { return; }
+  eps = episodiosEnRango(eps, anime);
+  if (token !== detailInfoToken || eps.length < 3) return;
+  detailThumbs = new Map(eps.map(function (e) { return [e.number, e]; }));
+  detailThumbsFor = anime.id;
+  applyEpisodeThumbs(anime);
+}
+
 async function loadDetailInfo(anime) {
   const info = document.getElementById("detail-info");
   if (!info) return;
@@ -2157,11 +2224,15 @@ async function loadDetailInfo(anime) {
   try { d = await invoke("get_anime_detail", { id: anime.id }); } catch (_) { return; }
   // Si mientras tanto se abrió otra ficha, esta respuesta ya no sirve
   if (token !== detailInfoToken || !d) return;
+  d.episodes = episodiosEnRango(d.episodes, anime);
   if (Array.isArray(d.episodes) && d.episodes.length) {
     detailThumbs = new Map(d.episodes.map(function (e) { return [e.number, e]; }));
     detailThumbsFor = anime.id;
     applyEpisodeThumbs(anime);
   }
+  // AniList no trajo fotos de episodios (animes antiguos o recién estrenados): respaldo de Kitsu,
+  // sin esperar (la ficha se muestra igual). Si no hay nada, queda como siempre.
+  if (!(Array.isArray(d.episodes) && d.episodes.length >= 3)) cargarMiniaturasExtra(anime, token);
   renderDetailExtra(d);
   const parts = [];
   if (d.studio) parts.push(d.studio);
@@ -2260,6 +2331,7 @@ function renderDetailEpisodes(anime, maxEp) {
       });
     });
     applyEpisodeThumbs(anime);
+    if (epKind.single) decorateSingleCard(anime, epKind);
   };
 
   if (maxEp <= 25) {
@@ -3883,7 +3955,8 @@ async function iniciarReproduccion(anime, customEp, maxKnownEp, isFallback) {
     currentPlayAttemptId++;
     isSearching = false;
     hideLoadingEvent();
-    invoke("cancel_episode_load").catch(() => { });
+    // Se espera la respuesta: si llegara tarde, cancelaría también el episodio nuevo
+    await invoke("cancel_episode_load").catch(() => { });
   }
 
   const attemptId = ++currentPlayAttemptId;

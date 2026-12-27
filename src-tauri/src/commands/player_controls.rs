@@ -346,6 +346,8 @@ pub async fn mpv_close_player(window: Window) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn cancel_episode_load(window: Window) -> Result<(), String> {
+    // Invalida el intento en curso: la búsqueda/preparación que siga por debajo se detiene sola
+    crate::play_gen_cancel();
     crate::player::proxy::cancel_active_proxy();
     crate::subtitles::ai_translator::cancel_active_translations();
     stop_mpv_player();

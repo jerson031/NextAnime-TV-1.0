@@ -262,3 +262,20 @@ Estado: `[~]` implementado, **sin probar** (hay que crear un primer Release en G
 - Archivos: `main.js` (UPD_*, `updBuscar`, sección "acerca"), `MainActivity.kt` (updStart/updInstall + métodos ExoBridge), `AndroidManifest.xml` (REQUEST_INSTALL_PACKAGES), `entregar.ps1` (parámetro `-version`), nuevo `publicar-version.ps1`.
 - IMPORTANTE: guardar copia de `crunchy-tv-debug.keystore` fuera de git; si se pierde, nadie podrá actualizar.
 - Pendiente: actualizador automático de PC (`tauri-plugin-updater`, requiere llave de firma generada por el autor), probar flujo completo.
+
+## Fotos de episodios: respaldo Kitsu, temporadas mezcladas y películas (2026-12-27)
+Estado: `[~]` aplicado, **sin compilar ni probar** (hace falta `cargo check`, `cargo test` y prueba visual).
+- **Respaldo Kitsu** (`metadata/kitsu.rs`, comando `get_episode_thumbs_extra`): si AniList trae menos de 3 fotos de episodios, la ficha las pide a Kitsu en segundo plano (equivalencia por ID de AniList, caché en disco 3 días / 1 día si no hay). Si falla, la ficha queda como antes.
+- **Temporadas mezcladas** (`anilist.rs::build_episode_thumbs`): si un mismo número de episodio trae fotos distintas, la lista se descarta entera (caso real: SAO II mostraba las fotos de SAO 1). Una foto repetida en 3+ episodios se descarta. `main.js::episodiosEnRango` ignora episodios con número mayor al total.
+- **Películas/OVA/especiales de 1 episodio**: tarjeta con banner/carátula (`decorateSingleCard`) en vez de botón liso.
+- Pruebas: SAO II (debe mostrar sus propias fotos o carátulas, nunca las de SAO 1), NANA (fotos de Kitsu), una película, un anime con fotos de AniList (sin cambios).
+
+## Cancelar la carga de un episodio (2026-12-27)
+Estado: `[~]` aplicado, **sin compilar ni probar**.
+- Bug: al cancelar una carga, la búsqueda/preparación seguía por debajo y abría mpv después (con retraso).
+- Arreglo: contador `PLAY_GEN` en `lib.rs` (`play_gen_begin/cancel/now/alive`). Cada intento de reproducción lo sube; `cancel_episode_load` también. El intento se detiene con "Carga cancelada por el usuario." tras buscar fuentes, tras resolver el archivo, antes del selector y antes de abrir mpv; `launch_mpv_player` (PC) lo revisa justo antes de lanzar mpv. En `main.js` la cancelación previa a un episodio nuevo ahora se espera (`await`).
+- Prueba: cancelar a los 2 s de empezar un episodio/OVA/película → mpv no debe abrirse después; iniciar otro episodio mientras uno carga → solo debe abrirse el último.
+- Pendiente aparte: el torrent ya agregado a rqbit sigue en segundo plano tras cancelar.
+
+## Lista de episodios del reproductor de PC (2026-12-27)
+Estado: `[~]` aplicado, sin probar. Al abrir el panel "Episodios" (tecla E o botón), la lista se centra en el episodio que se reproduce (antes empezaba arriba: el `scrollIntoView` se ejecutaba con el panel aún oculto y no hacía nada). Función `centrarEpisodioActualOsd` en `main.js`. Solo PC (el panel no existe en Android).
