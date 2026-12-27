@@ -736,6 +736,33 @@ fn is_season_pack_for(title: &str, season: Option<i32>) -> bool {
     }
 }
 
+/// Consultas de packs del modo clásico. Las 5 de siempre usan el primer título; además
+/// "Batch" y "Complete" se repiten con el segundo título (p. ej. el romaji), porque muchos
+/// packs ("[Erai-raws] Kekkai Sensen - 01 ~ 12 [BATCH]") no llevan el título en inglés.
+/// Solo suma consultas al final: el orden y el contenido de las anteriores no cambian.
+fn classic_batch_queries(variants: &[String]) -> Vec<String> {
+    let Some(primary) = variants.first() else {
+        return Vec::new();
+    };
+    let mut q = vec![
+        format!("{} Batch", primary),
+        format!("{} Complete", primary),
+        format!("{} Judas", primary),
+        format!("{} \"Anime Time\"", primary),
+        format!("{} AnimeRG", primary),
+    ];
+    if let Some(second) = variants.get(1) {
+        if second != primary {
+            for extra in [format!("{} Batch", second), format!("{} Complete", second)] {
+                if !q.contains(&extra) {
+                    q.push(extra);
+                }
+            }
+        }
+    }
+    q
+}
+
 pub async fn search_anime_generic(
     titles: &[String],
     episode: i32,
@@ -862,13 +889,7 @@ pub async fn search_anime_generic(
                 year.unwrap_or(0),
                 primary_title
             );
-            let classic_queries = [
-                format!("{} Batch", primary_title),
-                format!("{} Complete", primary_title),
-                format!("{} Judas", primary_title),
-                format!("{} \"Anime Time\"", primary_title),
-                format!("{} AnimeRG", primary_title),
-            ];
+            let classic_queries = classic_batch_queries(&all_variants);
 
             for cq in classic_queries {
                 match query_nyaa_rss(&client, &cq, "1_0").await {
@@ -978,5 +999,44 @@ mod range_tests {
         ] {
             assert!(title_episode_ranges(t).is_empty(), "no es rango: {}", t);
         }
+    }
+}
+
+#[cfg(test)]
+mod classic_queries_tests {
+    use super::*;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn keeps_the_original_five_in_order() {
+        let q = classic_batch_queries(&v(&["Blood Blockade Battlefront"]));
+        assert_eq!(
+            q,
+            vec![
+                "Blood Blockade Battlefront Batch",
+                "Blood Blockade Battlefront Complete",
+                "Blood Blockade Battlefront Judas",
+                "Blood Blockade Battlefront \"Anime Time\"",
+                "Blood Blockade Battlefront AnimeRG",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_batch_and_complete_for_the_second_title() {
+        let q = classic_batch_queries(&v(&["Blood Blockade Battlefront", "Kekkai Sensen"]));
+        assert_eq!(q.len(), 7);
+        assert_eq!(q[0], "Blood Blockade Battlefront Batch");
+        assert_eq!(q[5], "Kekkai Sensen Batch");
+        assert_eq!(q[6], "Kekkai Sensen Complete");
+    }
+
+    #[test]
+    fn no_duplicates_and_no_titles() {
+        assert_eq!(classic_batch_queries(&v(&["Beck", "Beck"])).len(), 5);
+        assert!(classic_batch_queries(&[]).is_empty());
     }
 }

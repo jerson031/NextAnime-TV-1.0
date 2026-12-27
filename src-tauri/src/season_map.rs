@@ -28,6 +28,16 @@ fn store() -> &'static RwLock<HashMap<i32, i32>> {
     MAP.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+/// Solo los dos campos que se usan; el resto de cada entrada se ignora sin reservar memoria.
+/// Se dejan como `Value` para mantener la tolerancia de siempre ante tipos inesperados.
+#[derive(Deserialize)]
+struct FribbEntry {
+    #[serde(default)]
+    anilist_id: Option<Value>,
+    #[serde(default)]
+    season: Option<Value>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
     saved_at: u64,
@@ -92,7 +102,7 @@ async fn refresh(path: PathBuf) {
             return;
         }
     };
-    let list: Vec<Value> = match resp.json().await {
+    let list: Vec<FribbEntry> = match resp.json().await {
         Ok(v) => v,
         Err(e) => {
             dlog!("[Temporadas] lista ilegible: {}", e);
@@ -103,8 +113,8 @@ async fn refresh(path: PathBuf) {
     let mut seasons: HashMap<i32, i32> = HashMap::new();
     for entry in &list {
         let (Some(id), Some(season)) = (
-            entry["anilist_id"].as_i64(),
-            entry["season"]["tvdb"].as_i64(),
+            entry.anilist_id.as_ref().and_then(|v| v.as_i64()),
+            entry.season.as_ref().and_then(|s| s["tvdb"].as_i64()),
         ) else {
             continue;
         };

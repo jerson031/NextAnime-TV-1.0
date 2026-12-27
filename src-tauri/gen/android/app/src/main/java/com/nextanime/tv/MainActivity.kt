@@ -1,6 +1,7 @@
 package com.nextanime.tv
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -252,7 +253,127 @@ class MainActivity : TauriActivity() {
         super.onDestroy()
     }
 
+    // ---------- Actualización remota (solo la dispara el usuario desde Ajustes → Acerca de) ----------
+    @Volatile private var updState = "idle"   // idle | downloading | ready | error
+    @Volatile private var updPct = 0
+    @Volatile private var updMsg = ""
+    @Volatile private var updCancelled = false
+    @Volatile private var updFile: java.io.File? = null
+    private val updPrefix = "https://github.com/jerson031/NextAnime-TV-1.0/releases/download/"
+    private val updMaxBytes = 200L * 1024 * 1024
+
+    private fun updStart(url: String, sha: String): String {
+        if (updState == "downloading") return "ok"
+        if (!url.startsWith(updPrefix) || !url.endsWith(".apk")) return "error:Dirección de descarga no permitida"
+        val want = sha.trim().lowercase()
+        if (!Regex("^[0-9a-f]{64}$").matches(want)) return "error:Esta versión no trae código de verificación"
+        updState = "downloading"; updPct = 0; updMsg = ""; updCancelled = false; updFile = null
+        Thread {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val dir = java.io.File(applicationContext.cacheDir, "updates")
+                dir.mkdirs()
+                dir.listFiles()?.forEach { it.delete() }
+                val out = java.io.File(dir, "NextAnime-update.apk")
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15000; readTimeout = 30000; instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "NextAnimeTV-updater")
+                }
+                if (conn.responseCode != 200) throw Exception("El servidor respondió " + conn.responseCode)
+                val total = conn.contentLengthLong
+                if (total > updMaxBytes) throw Exception("El archivo es demasiado grande")
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                var done = 0L
+                conn.inputStream.use { ins ->
+                    out.outputStream().use { os ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (updCancelled) throw Exception("Descarga cancelada")
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            os.write(buf, 0, n); md.update(buf, 0, n); done += n
+                            if (done > updMaxBytes) throw Exception("El archivo es demasiado grande")
+                            if (total > 0) updPct = ((done * 100) / total).toInt()
+                        }
+                    }
+                }
+                val got = md.digest().joinToString("") { "%02x".format(it) }
+                if (got != want) { out.delete(); throw Exception("La descarga no coincide con el código de verificación") }
+                val info = packageManager.getPackageArchiveInfo(out.absolutePath, 0)
+                if (info == null || info.packageName != packageName) { out.delete(); throw Exception("El archivo no es de esta app") }
+                val cur = packageManager.getPackageInfo(packageName, 0)
+                val curCode = if (Build.VERSION.SDK_INT >= 28) cur.longVersionCode else cur.versionCode.toLong()
+                val newCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                if (newCode <= curCode) { out.delete(); throw Exception("Esa versión no es más nueva que la instalada") }
+                updFile = out; updPct = 100; updState = "ready"
+            } catch (e: Exception) {
+                updMsg = e.message ?: "Error al descargar"; updState = "error"
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }.start()
+        return "ok"
+    }
+
+    private fun updInstall(): String {
+        val f = updFile
+        if (updState != "ready" || f == null || !f.exists()) return "error:No hay una descarga lista"
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            try {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {}
+            return "permiso"
+        }
+        return try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".fileprovider", f)
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            "ok"
+        } catch (e: Exception) {
+            "error:" + (e.message ?: "No se pudo abrir el instalador")
+        }
+    }
+
       inner class ExoBridge {
+        /** Versión instalada (versionName), para "Ajustes → Acerca de". */
+        @JavascriptInterface
+        fun appVersion(): String {
+            return try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+        }
+
+        @JavascriptInterface
+        fun updateStart(url: String, sha256: String): String = updStart(url, sha256)
+
+        @JavascriptInterface
+        fun updateStatus(): String {
+            val o = org.json.JSONObject()
+            o.put("state", updState); o.put("pct", updPct); o.put("msg", updMsg)
+            return o.toString()
+        }
+
+        @JavascriptInterface
+        fun updateCancel() {
+            updCancelled = true
+            if (updState != "downloading") { updState = "idle" }
+        }
+
+        @JavascriptInterface
+        fun updateInstall(): String = updInstall()
+
+        /** Duración estimada (ms) del episodio que se va a abrir; el reproductor (otro proceso) la lee por archivo. 0 = sin estimación. */
+        @JavascriptInterface
+        fun setEstimatedDuration(ms: Long) {
+            try {
+                java.io.File(applicationContext.filesDir, "est_dur.txt").writeText(if (ms > 0L) ms.toString() else "0")
+            } catch (_: Exception) {}
+        }
+
         @JavascriptInterface
         fun consumeOpenSourcesFlag(): Boolean {
             val flagFile = java.io.File(applicationContext.filesDir, "open_sources.flag")

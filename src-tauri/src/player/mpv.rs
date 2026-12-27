@@ -318,6 +318,11 @@ mod desktop {
         dlog!(
             "[MPV Subtítulos] No hay español externo. Iniciando traducción IA en segundo plano..."
         );
+        if crate::keys::gemini().trim().is_empty() {
+            dlog!("[MPV Subtítulos] Sin clave de Gemini: se avisa al usuario y se deja el original.");
+            let _ = window.emit("ai-sub-status", "nokey");
+            return Ok(());
+        }
         let _ = window.emit("ai-sub-status", "loading");
         for _ in 0..20 {
             if let Ok(cache_res) =
@@ -464,6 +469,14 @@ mod desktop {
                 stream_url.to_string(),
                 Some(external_srt.replace('\\', "/")),
             )
+        } else if crate::keys::gemini().trim().is_empty() {
+            // Sin clave de Gemini la traducción es imposible: no se descarga el episodio entero
+            // para nada. Se abre el flujo directo y el aviso lo da `ensure_spanish_subtitles`.
+            dlog!(
+                "[MPV Directo] Sin Español y sin clave de Gemini (score: {}). Abriendo flujo directo sin descarga previa.",
+                spanish_score
+            );
+            (stream_url.to_string(), None)
         } else {
             dlog!(
                 "[MPV Secuencial] Sin Español nativo ni externo (score: {}). Descargando y creando subtítulos IA antes de reproducir...",

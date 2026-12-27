@@ -3,13 +3,13 @@
 # Uso (desde la raiz del proyecto):  .\entregar.ps1            -> universal + telefono
 #                                    .\entregar.ps1 -rebuild   -> igual, partiendo de cero
 param(
-    [switch]$rebuild
+    [switch]$rebuild,
+    [string]$version = "1.0"   # nombre de los APK: NextAnime-Universal-<version>.apk
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$version = "1.0"
 $destino = Join-Path ([Environment]::GetFolderPath("Desktop")) "NextAnime-APKs"
 New-Item -ItemType Directory -Force $destino | Out-Null
 

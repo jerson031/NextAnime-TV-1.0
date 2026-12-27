@@ -18,6 +18,7 @@ mod movie_rank;
 mod p2p;
 mod player;
 mod providers;
+mod search_cache;
 mod season_map;
 mod subtitles;
 
@@ -375,10 +376,10 @@ async fn search_episode_sources_torbox(
     // Entradas de AniList que continúan una temporada (p. ej. "2nd & 3rd STAGE") numeran
     // desde 1, pero los torrents siguen la numeración original (S06E02...).
     let episode = episode + torrent_episode_offset(&search_titles);
-    let mut scored = search_multi_provider_scored(&search_titles, episode, year).await?;
+    let mut scored = search_cache::scored_cached(&search_titles, episode, year).await?;
 
     if scored.iter().all(|s| s.total_pct < 60) {
-        if let Ok(packs) = search_multi_provider_scored(&search_titles, 0, year).await {
+        if let Ok(packs) = search_cache::scored_cached(&search_titles, 0, year).await {
             let mut existing: HashSet<String> = scored
                 .iter()
                 .map(|s| s.candidate.info_hash.clone())
@@ -713,6 +714,14 @@ async fn play_anime_episode(
         }
     };
 
+    dlog!(
+        "[Play] Fuente elegida: '{}' | {} | {} MB | {} semillas | {}%",
+        chosen.title,
+        chosen.source,
+        chosen.size_mb,
+        chosen.seeders,
+        chosen.total_pct
+    );
     // 4. Reproducción directa (>= 75% y en caché)
     let stream_url =
         match resolve_link_for(&chosen.magnet, episode + ep_off, target_season, movie_titles.as_deref()).await {
@@ -866,6 +875,8 @@ pub fn run() {
             let _ = rustls::crypto::ring::default_provider().install_default();
             // Temporada de TVDB por anime (para elegir bien el archivo dentro de los packs)
             season_map::init(app.handle());
+            // Caché en disco de las consultas de AniList (en emisión, hoy, catálogo)
+            metadata::anilist::init_cache(app.handle());
             // SubDL (opcional): si existe subdl_api_key.txt en la carpeta de datos, se activa
             if let Ok(dir) = app.path().app_data_dir() {
                 if let Ok(key) = std::fs::read_to_string(dir.join("subdl_api_key.txt")) {
@@ -923,7 +934,11 @@ pub fn run() {
             set_p2p_mode,
             get_api_keys_status,
             set_api_keys,
+            commands::torbox_link::torbox_link_start,
+            commands::torbox_link::torbox_link_poll,
+            commands::torbox_link::torbox_link_cancel,
             commands::catalog::get_airing_anime,
+            commands::catalog::get_anime_detail,
             commands::catalog::get_today_anime,
             play_anime_episode,
             search_latino_audio_sources,

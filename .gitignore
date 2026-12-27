@@ -16,3 +16,7 @@ src-tauri/gen/android/app/build/
 /*.txt
 /src-tauri/*.txt
 _to_delete/
+
+# Respaldos locales mios (no subir)
+respaldo/
+nxtv-log.log

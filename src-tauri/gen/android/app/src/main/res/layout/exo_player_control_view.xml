@@ -4,153 +4,245 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- Barra superior con degradado, botón Volver al catálogo y título -->
+    <!-- Velos translúcidos arriba y abajo: dejan ver el video y dan contraste a los textos -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/cr_scrim_top_h"
+        android:layout_gravity="top"
+        android:background="@drawable/cr_scrim_top" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/cr_scrim_bottom_h"
+        android:layout_gravity="bottom"
+        android:background="@drawable/cr_scrim_bottom" />
+
+    <!-- Arriba: Volver al catálogo + título del anime y episodio -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="#B3000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="36dp"
-        android:paddingVertical="20dp">
+        android:paddingHorizontal="@dimen/cr_pad_h"
+        android:paddingVertical="@dimen/cr_pad_top">
 
         <Button
             android:id="@+id/cr_back_btn"
             android:layout_width="wrap_content"
-            android:layout_height="42dp"
+            android:layout_height="@dimen/cr_pill_h"
             android:backgroundTint="#26FFFFFF"
             android:focusable="true"
-            android:paddingHorizontal="16dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="@dimen/cr_pill_pad_h"
             android:text="← Volver al catálogo"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:textSize="@dimen/cr_pill_text"
+            android:textStyle="bold"
+            app:cornerRadius="@dimen/cr_pill_radius" />
 
-        <TextView
-            android:id="@+id/cr_episode_title"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="20dp"
+            android:layout_marginStart="@dimen/cr_title_gap"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Reproduciendo episodio"
-            android:textColor="#FFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/cr_episode_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#99000000"
+                android:shadowRadius="6"
+                android:text="Reproduciendo episodio"
+                android:textColor="#FFFFFF"
+                android:textSize="@dimen/cr_title_text"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/cr_episode_sub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#99000000"
+                android:shadowRadius="6"
+                android:textColor="#CCFFFFFF"
+                android:textSize="@dimen/cr_sub_text"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Barra inferior estilo Crunchyroll con barra naranja #F47521 -->
+    <!-- Abajo: barra de progreso naranja, tiempos y botones -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#CC000000"
         android:orientation="vertical"
-        android:paddingHorizontal="36dp"
+        android:paddingHorizontal="@dimen/cr_pad_h"
         android:paddingTop="14dp"
-        android:paddingBottom="24dp">
+        android:paddingBottom="@dimen/cr_pad_bottom">
 
         <androidx.media3.ui.DefaultTimeBar
             android:id="@id/exo_progress"
             android:layout_width="match_parent"
-            android:layout_height="26dp"
-            app:bar_height="5dp"
+            android:layout_height="30dp"
+            app:bar_height="6dp"
             app:buffered_color="#66FFFFFF"
             app:played_color="#F47521"
             app:scrubber_color="#F47521"
-            app:scrubber_dragged_size="18dp"
-            app:scrubber_enabled_size="14dp"
-            app:unplayed_color="#33FFFFFF" />
+            app:scrubber_dragged_size="22dp"
+            app:scrubber_enabled_size="16dp"
+            app:unplayed_color="#40FFFFFF" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="2dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
-            <ImageButton
-                android:id="@id/exo_rew"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Retroceder"
-                android:focusable="true"
-                android:tint="#FFFFFF" />
-
-            <ImageButton
-                android:id="@id/exo_play_pause"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginHorizontal="12dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Pausar o Reanudar"
-                android:focusable="true"
-                android:tint="#F47521" />
-
-            <ImageButton
-                android:id="@id/exo_ffwd"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Adelantar"
-                android:focusable="true"
-                android:tint="#FFFFFF" />
-
-            <!-- Siguiente episodio: lo muestra PlayerActivity solo si existe uno -->
-            <ImageButton
-                android:id="@+id/cr_next_btn"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_marginStart="4dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Siguiente episodio"
-                android:focusable="true"
-                android:padding="10dp"
-                android:scaleType="centerInside"
-                android:src="@android:drawable/ic_media_next"
-                android:tint="#FFFFFF"
-                android:visibility="gone" />
 
             <TextView
                 android:id="@id/exo_position"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp"
+                android:textSize="@dimen/cr_time_text"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text=" / "
-                android:textColor="#AAAAAA"
-                android:textSize="14sp" />
+                android:textColor="#B3FFFFFF"
+                android:textSize="@dimen/cr_time_text" />
 
             <TextView
                 android:id="@id/exo_duration"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="#CCCCCC"
-                android:textSize="14sp" />
+                android:textColor="#CCFFFFFF"
+                android:textSize="@dimen/cr_time_text" />
+
+            <TextView
+                android:id="@+id/cr_remaining"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#CCFFFFFF"
+                android:textSize="@dimen/cr_time_text" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@id/exo_rew"
+                android:layout_width="@dimen/cr_btn"
+                android:layout_height="@dimen/cr_btn"
+                android:background="@null"
+                android:contentDescription="Retroceder 10 segundos"
+                android:focusable="true"
+                android:padding="@dimen/cr_btn_pad"
+                android:scaleType="centerInside"
+                android:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@id/exo_play_pause"
+                android:layout_width="@dimen/cr_btn_play"
+                android:layout_height="@dimen/cr_btn_play"
+                android:layout_marginHorizontal="@dimen/cr_btn_gap"
+                android:background="@null"
+                android:contentDescription="Pausar o Reanudar"
+                android:focusable="true"
+                android:padding="@dimen/cr_btn_pad"
+                android:scaleType="centerInside"
+                android:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@id/exo_ffwd"
+                android:layout_width="@dimen/cr_btn"
+                android:layout_height="@dimen/cr_btn"
+                android:background="@null"
+                android:contentDescription="Adelantar 10 segundos"
+                android:focusable="true"
+                android:padding="@dimen/cr_btn_pad"
+                android:scaleType="centerInside"
+                android:tint="#FFFFFF" />
+
+            <!-- Siguiente episodio: lo muestra PlayerActivity solo si existe uno -->
+            <ImageButton
+                android:id="@+id/cr_next_btn"
+                android:layout_width="@dimen/cr_btn"
+                android:layout_height="@dimen/cr_btn"
+                android:layout_marginStart="@dimen/cr_btn_gap"
+                android:background="@null"
+                android:contentDescription="Siguiente episodio"
+                android:focusable="true"
+                android:padding="@dimen/cr_btn_pad"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_cr_next"
+                android:tint="#FFFFFF"
+                android:visibility="gone" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <!-- Episodios: lo muestra PlayerActivity solo si hay lista de episodios -->
+            <Button
+                android:id="@+id/cr_episodes_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/cr_pill_h"
+                android:layout_marginEnd="10dp"
+                android:backgroundTint="#26FFFFFF"
+                android:focusable="true"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="@dimen/cr_pill_pad_h"
+                android:text="Episodios"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="@dimen/cr_pill_text"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:cornerRadius="@dimen/cr_pill_radius"
+                app:icon="@drawable/ic_cr_list"
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconSize="@dimen/cr_pill_icon"
+                app:iconTint="#FFFFFF" />
 
             <Button
                 android:id="@+id/cr_tracks_btn"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="@dimen/cr_pill_h"
                 android:backgroundTint="#26FFFFFF"
                 android:focusable="true"
-                android:paddingHorizontal="14dp"
-                android:text="⚙ Audio / Subtítulos"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="@dimen/cr_pill_pad_h"
+                android:text="Audio y subtítulos"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textSize="@dimen/cr_pill_text"
+                android:textStyle="bold"
+                app:cornerRadius="@dimen/cr_pill_radius"
+                app:icon="@drawable/ic_cr_subtitles"
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconSize="@dimen/cr_pill_icon"
+                app:iconTint="#FFFFFF" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

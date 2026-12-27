@@ -2,6 +2,7 @@
 
 use crate::metadata::anilist::{
     fetch_airing_anime, fetch_catalog_page, fetch_today_airing_anime, search_anime_anilist, AnimeItem,
+    fetch_anime_detail, AnimeDetail,
 };
 
 #[tauri::command]
@@ -26,4 +27,10 @@ pub async fn get_catalog_page(
     format: Option<String>,
 ) -> Result<Vec<AnimeItem>, String> {
     fetch_catalog_page(page, 25, genre, sort, year, format).await
+}
+
+/// Datos extra de la ficha (nota, estudio, próximo episodio...). Todo opcional.
+#[tauri::command]
+pub async fn get_anime_detail(id: i32) -> Result<AnimeDetail, String> {
+    fetch_anime_detail(id).await
 }

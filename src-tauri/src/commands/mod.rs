@@ -2,3 +2,4 @@
 pub mod catalog;
 pub mod player_controls;
 pub mod subtitle_commands;
+pub mod torbox_link;

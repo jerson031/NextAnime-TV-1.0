@@ -75,6 +75,12 @@ fn ordinal_to_int(t: &str) -> Option<i32> {
     None
 }
 
+/// Palabra anterior a un número final que indica que el número NO es una temporada
+/// ("Movie 2", "Part 2", "Kaiju No. 8", "Vol 3"...).
+const NO_SEASON_BEFORE_NUMBER: &[&str] = &[
+    "movie", "ova", "oad", "special", "specials", "part", "cour", "no", "vol", "volume", "episode", "ep",
+];
+
 /// Separa un título normalizado en (palabras base, temporada). Sin marca de temporada = 1.
 /// Reconoce "2nd Season", "Season 2" y un número romano final ("DanMachi III").
 fn base_and_season(norm: &str) -> (Vec<String>, i32) {
@@ -108,6 +114,18 @@ fn base_and_season(norm: &str) -> (Vec<String>, i32) {
                 season = n;
                 i += 1;
                 continue;
+            }
+            // Número suelto al final ("Boku no Hero Academia 4", como lo escribe AniList):
+            // es la temporada 4, no una palabra más del título.
+            if t.len() <= 2 {
+                if let Ok(n) = t.parse::<i32>() {
+                    let prev = tokens[i - 1];
+                    if (2..=30).contains(&n) && !NO_SEASON_BEFORE_NUMBER.contains(&prev) {
+                        season = n;
+                        i += 1;
+                        continue;
+                    }
+                }
             }
         }
         if matches!(t, "the" | "tv" | "anime") {
@@ -226,6 +244,13 @@ fn episode_of(file_name: &str) -> Option<i32> {
         }
     }
     None
+}
+
+/// Igualdad exacta de texto (sin distinguir mayúsculas; `꞉` == `:`). Solo sirve para desempatar
+/// carpetas que quedan idénticas tras normalizar ("Titulo" / "Titulo ♭" / "Titulo!+!").
+fn same_text(a: &str, b: &str) -> bool {
+    let f = |s: &str| s.trim().replace('\u{a789}', ":").to_lowercase();
+    f(a) == f(b)
 }
 
 // ---- PURE END --------------------------------------------------------------------------
@@ -397,7 +422,17 @@ pub async fn find_episode(titles: &[String], episode: i32) -> Option<BeatzHit> {
         })
         .filter(|(score, _)| *score >= MIN_FOLDER_SCORE)
         .collect();
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    // Mejor puntaje primero; a igual puntaje, la carpeta cuyo nombre es EXACTAMENTE uno de los
+    // títulos (así "Titulo ♭" no pierde contra "Titulo" solo por el orden alfabético).
+    scored.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let ea = titles.iter().any(|t| same_text(t, &a.1.name));
+                let eb = titles.iter().any(|t| same_text(t, &b.1.name));
+                eb.cmp(&ea)
+            })
+    });
     let best_score = match scored.first() {
         Some((s, _)) => *s,
         None => {
@@ -480,6 +515,29 @@ mod tests {
             title_similarity("Boku no Hero Academia", "Boku no Hero Academia the Movie 1꞉ Futari no Hero"),
             0.0
         );
+    }
+
+    #[test]
+    fn numero_suelto_final_es_temporada() {
+        // Estilo AniList: "Titulo 4" == "Titulo 4th Season", y no coincide con la temporada 1
+        assert_eq!(base_and_season(&normalize("Boku no Hero Academia 4")).1, 4);
+        assert_eq!(title_similarity("Boku no Hero Academia 4", "Boku no Hero Academia"), 0.0);
+        assert_eq!(title_similarity("Boku no Hero Academia 2", "Boku no Hero Academia 2nd Season"), 1.0);
+        assert_eq!(title_similarity("Log Horizon 2", "Log Horizon 2nd Season"), 1.0);
+        assert_eq!(title_similarity("Log Horizon", "Log Horizon 2"), 0.0);
+        // Números que NO son temporada
+        assert_eq!(base_and_season(&normalize("Mob Psycho 100")).1, 1);
+        assert_eq!(base_and_season(&normalize("Jujutsu Kaisen 0")).1, 1);
+        assert_eq!(base_and_season(&normalize("Kaiju No. 8")).1, 1);
+        assert_eq!(base_and_season(&normalize("Made in Abyss Movie 2")).1, 1);
+        assert_eq!(base_and_season(&normalize("Naruto 1")).1, 1);
+    }
+
+    #[test]
+    fn texto_exacto_para_desempatar() {
+        assert!(same_text("Saenai Heroine no Sodatekata ♭", "saenai heroine no sodatekata ♭"));
+        assert!(!same_text("Saenai Heroine no Sodatekata", "Saenai Heroine no Sodatekata ♭"));
+        assert!(same_text("86: Eighty-Six", "86꞉ Eighty-Six"));
     }
 
     #[test]

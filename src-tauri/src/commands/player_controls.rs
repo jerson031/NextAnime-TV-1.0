@@ -5,6 +5,9 @@ use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Window;
 
+/// true mientras corre la tarea que copia el estado "minimizado" de MPV a la ventana de controles
+static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+
 /// true mientras hay un reproductor MPV de escritorio abierto
 pub(crate) static PC_PLAYER_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// true si el usuario pasó del modo pantalla completa al modo ventana
@@ -16,6 +19,54 @@ pub(crate) static PC_LINKED: AtomicBool = AtomicBool::new(false);
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SetWindowLongPtrW(hwnd: isize, index: i32, new_long: isize) -> isize;
+    fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ExtractIconExW(
+        file: *const u16,
+        index: i32,
+        large: *mut isize,
+        small: *mut isize,
+        count: u32,
+    ) -> u32;
+}
+
+/// Pone el ícono de NextAnime TV (el del propio ejecutable) a la ventana de MPV, para que la barra
+/// de tareas muestre el logo de la app en vez del de mpv. Si algo falla, MPV conserva su ícono.
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn set_mpv_window_icon(mpv_hwnd: isize) {
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::OnceLock;
+    static ICONS: OnceLock<Option<(isize, isize)>> = OnceLock::new();
+    let icons = *ICONS.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let (mut large, mut small) = (0isize, 0isize);
+        let n = unsafe { ExtractIconExW(wide.as_ptr(), 0, &mut large, &mut small, 1) };
+        if n == 0 || (large == 0 && small == 0) {
+            None
+        } else {
+            Some((large, small))
+        }
+    });
+    match icons {
+        Some((large, small)) => {
+            const WM_SETICON: u32 = 0x0080;
+            unsafe {
+                if small != 0 {
+                    SendMessageW(mpv_hwnd, WM_SETICON, 0, small); // ICON_SMALL
+                }
+                if large != 0 {
+                    SendMessageW(mpv_hwnd, WM_SETICON, 1, large); // ICON_BIG
+                }
+            }
+            dlog!("[Player] Ícono de NextAnime TV aplicado a la ventana de MPV.");
+        }
+        None => dlog!("[Player] No se pudo leer el ícono del ejecutable: MPV conserva el suyo."),
+    }
 }
 
 /// Convierte la ventana transparente en ventana "propiedad" de MPV (Windows):
@@ -34,6 +85,8 @@ pub(crate) async fn link_overlay_to_mpv(window: &Window) -> bool {
                             }
                             let _ = window.set_always_on_top(false);
                             PC_LINKED.store(true, Ordering::SeqCst);
+                            set_mpv_window_icon(id as isize);
+                            dlog!("[Player] Ventana de controles vinculada a MPV.");
                             return true;
                         }
                     }
@@ -41,12 +94,70 @@ pub(crate) async fn link_overlay_to_mpv(window: &Window) -> bool {
             }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
+        dlog!("[Player] No se pudo vincular la ventana de controles con MPV (se usa el modo sin vínculo).");
         false
     }
     #[cfg(not(all(windows, target_pointer_width = "64")))]
     {
         let _ = window;
         false
+    }
+}
+
+/// Copia el estado "minimizado" de MPV a la ventana de controles. MPV puede minimizarse solo
+/// (p. ej. al pulsar su ícono en la barra de tareas) y la ventana de controles, que es otra,
+/// se quedaba flotando sin video. Si MPV se restaura, la ventana de controles también.
+#[cfg(not(target_os = "android"))]
+async fn sync_minimized_once(window: &Window) {
+    let Ok(v) = send_mpv_ipc(json!({ "command": ["get_property", "window-minimized"] })).await
+    else {
+        return;
+    };
+    let Some(mpv_min) = v["data"].as_bool() else {
+        return;
+    };
+    let ov_min = window.is_minimized().unwrap_or(false);
+    if mpv_min && !ov_min {
+        dlog!("[Player] MPV se minimizó: se minimiza también la ventana de controles.");
+        let _ = window.set_always_on_top(false);
+        let _ = window.minimize();
+    } else if !mpv_min && ov_min {
+        dlog!("[Player] MPV se restauró: se restaura la ventana de controles.");
+        let _ = window.unminimize();
+        if !PC_LINKED.load(Ordering::SeqCst) {
+            let _ = window.set_always_on_top(true);
+        }
+    }
+}
+
+/// Tarea en segundo plano (independiente del WebView, que se frena al minimizarse) que mantiene
+/// sincronizada la ventana de controles con la de MPV mientras haya un reproductor abierto.
+pub(crate) fn start_minimize_sync(window: Window) {
+    #[cfg(not(target_os = "android"))]
+    {
+        if SYNC_RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if !PC_PLAYER_ACTIVE.load(Ordering::SeqCst) {
+                    SYNC_RUNNING.store(false, Ordering::SeqCst);
+                    // Si justo se abrió otro reproductor, se sigue en vez de terminar
+                    if PC_PLAYER_ACTIVE.load(Ordering::SeqCst)
+                        && !SYNC_RUNNING.swap(true, Ordering::SeqCst)
+                    {
+                        continue;
+                    }
+                    break;
+                }
+                sync_minimized_once(&window).await;
+            }
+        });
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
     }
 }
 
@@ -123,6 +234,7 @@ pub async fn mpv_seek_relative(offset: f64) -> Result<(), String> {
 /// Vincula la ventana transparente con la de MPV (se llama al abrir el reproductor)
 #[tauri::command]
 pub async fn pc_player_link(window: Window) -> Result<bool, String> {
+    start_minimize_sync(window.clone());
     let ok = link_overlay_to_mpv(&window).await;
     #[cfg(not(target_os = "android"))]
     {

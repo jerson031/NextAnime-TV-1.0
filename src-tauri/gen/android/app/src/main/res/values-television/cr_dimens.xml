@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Medidas del reproductor para TV (se ve de lejos, con control remoto). -->
+<resources>
+    <dimen name="cr_scrim_top_h">170dp</dimen>
+    <dimen name="cr_scrim_bottom_h">260dp</dimen>
+    <dimen name="cr_pad_h">40dp</dimen>
+    <dimen name="cr_pad_top">24dp</dimen>
+    <dimen name="cr_pad_bottom">28dp</dimen>
+    <dimen name="cr_title_gap">24dp</dimen>
+    <dimen name="cr_pill_h">42dp</dimen>
+    <dimen name="cr_pill_radius">21dp</dimen>
+    <dimen name="cr_pill_pad_h">20dp</dimen>
+    <dimen name="cr_pill_icon">20dp</dimen>
+    <dimen name="cr_pill_text">14sp</dimen>
+    <dimen name="cr_title_text">22sp</dimen>
+    <dimen name="cr_sub_text">14sp</dimen>
+    <dimen name="cr_time_text">14sp</dimen>
+    <dimen name="cr_btn">44dp</dimen>
+    <dimen name="cr_btn_play">56dp</dimen>
+    <dimen name="cr_btn_pad">11dp</dimen>
+    <dimen name="cr_btn_gap">12dp</dimen>
+    <dimen name="cr_menu_w">400dp</dimen>
+    <dimen name="cr_menu_text">15sp</dimen>
+</resources>

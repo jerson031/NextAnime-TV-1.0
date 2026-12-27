@@ -1,8 +1,48 @@
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
+
+/// Escribe el archivo de forma segura: primero a un temporal y luego lo renombra encima del
+/// original, así un corte a mitad de escritura no deja el JSON a medias. Si el renombrado falla
+/// (p. ej. un antivirus retiene el archivo en Windows) cae al `fs::write` de siempre.
+/// El nombre temporal lleva el número de proceso: en Android el reproductor es otro proceso.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, path).is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&tmp);
+    fs::write(path, bytes)
+}
+
+/// Lee un JSON. Si no existe devuelve el valor vacío. Si existe pero no se puede interpretar,
+/// lo aparta como `<archivo>.corrupt` (en vez de pisarlo con un archivo casi vacío en el
+/// siguiente guardado), lo avisa en el log y devuelve el valor vacío.
+fn read_json_or_quarantine<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let Ok(content) = fs::read_to_string(path) else {
+        return T::default();
+    };
+    match serde_json::from_str::<T>(&content) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut bad = path.as_os_str().to_owned();
+            bad.push(".corrupt");
+            let bad = PathBuf::from(bad);
+            let moved = fs::rename(path, &bad).is_ok();
+            dlog!(
+                "[Datos] {:?} ilegible ({}); apartado como {:?}: {}",
+                path,
+                e,
+                bad,
+                moved
+            );
+            T::default()
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedSourceMapping {
@@ -29,10 +69,7 @@ fn load_all(app: &AppHandle) -> HashMap<String, SavedSourceMapping> {
     let Ok(path) = get_mappings_path(app) else {
         return HashMap::new();
     };
-    let Ok(content) = fs::read_to_string(&path) else {
-        return HashMap::new();
-    };
-    serde_json::from_str(&content).unwrap_or_default()
+    read_json_or_quarantine(&path)
 }
 
 /// Letras que pueden ir pegadas antes de un número de episodio ("EP01-24", "E01-24")
@@ -247,7 +284,8 @@ pub fn save_mapping_hint(
 
     let json = serde_json::to_string_pretty(&map)
         .map_err(|e| format!("Error serializando mappings.json: {}", e))?;
-    fs::write(&path, &json).map_err(|e| format!("Error guardando mappings.json: {}", e))?;
+    write_atomic(&path, json.as_bytes())
+        .map_err(|e| format!("Error guardando mappings.json: {}", e))?;
 
     dlog!(
         "[Mappings DISK OK] Ruta: {:?} | Total entradas: {} | Keys: {:?}",
@@ -290,10 +328,7 @@ fn load_all_subs(app: &AppHandle) -> HashMap<String, SavedSubtitleChoice> {
     let Ok(path) = get_data_file(app, "subtitle_choices.json") else {
         return HashMap::new();
     };
-    let Ok(content) = fs::read_to_string(&path) else {
-        return HashMap::new();
-    };
-    serde_json::from_str(&content).unwrap_or_default()
+    read_json_or_quarantine(&path)
 }
 
 pub fn get_subtitle_choice(
@@ -334,7 +369,8 @@ pub fn save_subtitle_choice(
     map.insert(key, choice);
     let json = serde_json::to_string_pretty(&map)
         .map_err(|e| format!("Error serializando subtitle_choices.json: {}", e))?;
-    fs::write(&path, &json).map_err(|e| format!("Error guardando subtitle_choices.json: {}", e))
+    write_atomic(&path, json.as_bytes())
+        .map_err(|e| format!("Error guardando subtitle_choices.json: {}", e))
 }
 
 pub fn clear_subtitle_choice(app: &AppHandle, anilist_id: i32, episode: i32) -> Result<(), String> {
@@ -348,7 +384,7 @@ pub fn clear_subtitle_choice(app: &AppHandle, anilist_id: i32, episode: i32) -> 
         );
         let json = serde_json::to_string_pretty(&map)
             .map_err(|e| format!("Error serializando subtitle_choices.json: {}", e))?;
-        fs::write(&path, &json)
+        write_atomic(&path, json.as_bytes())
             .map_err(|e| format!("Error guardando subtitle_choices.json: {}", e))?;
     }
     Ok(())
@@ -391,7 +427,7 @@ pub fn save_last_play(
         saved_at: now,
     };
     if let Ok(json) = serde_json::to_string(&lp) {
-        let _ = fs::write(&path, json);
+        let _ = write_atomic(&path, json.as_bytes());
     }
 }
 
@@ -404,5 +440,55 @@ pub fn load_last_play(app: &AppHandle, anilist_id: i32, episode: i32) -> Option<
         Some(lp)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod persist_tests {
+    use super::*;
+
+    fn tmp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nextanime_{}_{}", name, std::process::id()));
+        let _ = fs::create_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn write_atomic_creates_and_overwrites() {
+        let dir = tmp_dir("atomic");
+        let f = dir.join("a.json");
+        write_atomic(&f, b"{\"x\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "{\"x\":1}");
+        write_atomic(&f, b"{\"x\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "{\"x\":2}");
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_file_is_quarantined_not_lost() {
+        let dir = tmp_dir("corrupt");
+        let f = dir.join("m.json");
+        fs::write(&f, "{\"1:1\": {\"roto\"").unwrap();
+        let m: HashMap<String, i32> = read_json_or_quarantine(&f);
+        assert!(m.is_empty());
+        assert!(!f.exists());
+        assert!(dir.join("m.json.corrupt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_is_empty_and_not_quarantined() {
+        let dir = tmp_dir("missing");
+        let f = dir.join("nada.json");
+        let m: HashMap<String, i32> = read_json_or_quarantine(&f);
+        assert!(m.is_empty());
+        assert!(!dir.join("nada.json.corrupt").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

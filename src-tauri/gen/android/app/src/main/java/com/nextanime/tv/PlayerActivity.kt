@@ -16,12 +16,15 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -77,6 +80,43 @@ class PlayerActivity : AppCompatActivity() {
         progressHandler.removeCallbacks(hideRunnable)
         progressHandler.postDelayed(hideRunnable, 4000L)
     }
+    // "-13:48 · Termina a las 21:40": se refresca cada segundo solo mientras se ven los controles
+    private val remainingRunnable = object : Runnable {
+        override fun run() {
+            updateRemaining()
+            progressHandler.postDelayed(this, 1000L)
+        }
+    }
+    private fun updateRemaining() {
+        val view = findViewById<TextView>(R.id.cr_remaining) ?: return
+        val p = exoPlayer ?: return
+        val real = p.duration
+        val known = real != C.TIME_UNSET && real > 0L
+        // Sin duración real se usa la estimada (aprendida o de AniList) y se marca con "≈"
+        val dur = if (known) real else estDurMs
+        val approx = !known
+        if (dur <= 0L || (approx && p.currentPosition > dur)) {
+            view.text = ""
+            return
+        }
+        val left = (dur - p.currentPosition).coerceAtLeast(0L)
+        val speed = if (p.playbackParameters.speed > 0f) p.playbackParameters.speed else 1f
+        val secs = (left / 1000L).toInt()
+        val h = secs / 3600
+        val m = (secs % 3600) / 60
+        val s = secs % 60
+        val rest = if (h > 0) String.format(java.util.Locale.US, "-%d:%02d:%02d", h, m, s)
+                   else String.format(java.util.Locale.US, "-%d:%02d", m, s)
+        val endAt = java.util.Calendar.getInstance()
+        endAt.add(java.util.Calendar.SECOND, (secs / speed).toInt())
+        val hora = String.format(
+            java.util.Locale.US, "%02d:%02d",
+            endAt.get(java.util.Calendar.HOUR_OF_DAY), endAt.get(java.util.Calendar.MINUTE)
+        )
+        val mark = if (approx) "≈ " else ""
+        view.text = mark + rest + " · Termina a las " + mark + hora
+    }
+    private var estDurMs = 0L
     private var overlayTitleView: TextView? = null
     private var overlayItemsContainer: LinearLayout? = null
 
@@ -201,6 +241,8 @@ class PlayerActivity : AppCompatActivity() {
             val canEp = epNum > 0 && epMax != 1
             episodesTab?.visibility = if (shown && canEp) View.VISIBLE else View.GONE
             if (shown) scheduleHide() else progressHandler.removeCallbacks(hideRunnable)
+            progressHandler.removeCallbacks(remainingRunnable)
+            if (shown) progressHandler.post(remainingRunnable)
         })
         buildInternalSettingsOverlay(rootContainer)
         setContentView(rootContainer)
@@ -216,6 +258,14 @@ class PlayerActivity : AppCompatActivity() {
         epNum = intent.getIntExtra("EP_NUM", 0)
         epMax = intent.getIntExtra("EP_MAX", 0)
         animeKey = intent.getStringExtra("ANIME_KEY") ?: ""
+        // Duración estimada que dejó la app (se usa una sola vez)
+        try {
+            val f = File(applicationContext.filesDir, "est_dur.txt")
+            if (f.exists()) {
+                estDurMs = f.readText().trim().toLongOrNull() ?: 0L
+                f.delete()
+            }
+        } catch (_: Exception) {}
 
         playerView?.post {
             val backBtn = findViewById<Button>(R.id.cr_back_btn)
@@ -223,7 +273,16 @@ class PlayerActivity : AppCompatActivity() {
             val titleView = findViewById<TextView>(R.id.cr_episode_title)
 
             if (!episodeTitle.isNullOrBlank()) {
-                titleView?.text = episodeTitle
+                // "Anime — Episodio 7": el anime va grande y el episodio, debajo
+                val sep = " — "
+                if (episodeTitle.contains(sep)) {
+                    titleView?.text = episodeTitle.substringBefore(sep)
+                    val subView = findViewById<TextView>(R.id.cr_episode_sub)
+                    subView?.text = episodeTitle.substringAfter(sep)
+                    subView?.visibility = View.VISIBLE
+                } else {
+                    titleView?.text = episodeTitle
+                }
             } else {
                 val cleanName = Uri.parse(videoUrl).lastPathSegment
                     ?.substringBeforeLast('.')
@@ -248,9 +307,13 @@ class PlayerActivity : AppCompatActivity() {
                 (v as? Button)?.setTextColor(
                     if (hasFocus) Color.BLACK else Color.WHITE
                 )
+                (v as? MaterialButton)?.iconTint = ColorStateList.valueOf(
+                    if (hasFocus) Color.BLACK else Color.WHITE
+                )
             }
             backBtn?.onFocusChangeListener = focusHighlight
             tracksBtn?.onFocusChangeListener = focusHighlight
+            findViewById<Button>(R.id.cr_episodes_btn)?.onFocusChangeListener = focusHighlight
 
             val playPauseBtn = findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)
             if (playPauseBtn != null && playPauseBtn.isFocusable) {
@@ -294,12 +357,14 @@ class PlayerActivity : AppCompatActivity() {
                     Log.w("PlayerActivity", "Reintentando reproducción sin parser ASS interno...")
                     playerView?.post {
                         exoPlayer?.let { p ->
+                            // El reintento sigue desde donde iba (o desde el minuto de "continuar viendo")
+                            val resumeAt = if (p.currentPosition > 0L) p.currentPosition else startMs
                             val safeSource = safeMediaSourceFactory.createMediaSource(mediaItem)
                             p.stop()
                             p.clearMediaItems()
                             playerView?.player = null
                             playerView?.player = p
-                            p.setMediaSource(safeSource)
+                            p.setMediaSource(safeSource, resumeAt)
                             p.prepare()
                             p.playWhenReady = true
                         }
@@ -311,16 +376,24 @@ class PlayerActivity : AppCompatActivity() {
                     Log.w("PlayerActivity", "Reintentando reproducción SIN subtítulo externo...")
                     playerView?.post {
                         exoPlayer?.let { p ->
+                            val resumeAt = if (p.currentPosition > 0L) p.currentPosition else startMs
                             val noSubItem = mediaItem.buildUpon()
                                 .setSubtitleConfigurations(emptyList())
                                 .build()
                             p.stop()
                             p.clearMediaItems()
-                            p.setMediaSource(safeMediaSourceFactory.createMediaSource(noSubItem))
+                            p.setMediaSource(safeMediaSourceFactory.createMediaSource(noSubItem), resumeAt)
                             p.prepare()
                             p.playWhenReady = true
                         }
                     }
+                } else {
+                    // Ya se probaron los reintentos: avisar en vez de dejar la pantalla muerta
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "No se pudo reproducir este episodio. Pulsa Atrás para volver y probar otra fuente.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         })
@@ -398,7 +471,7 @@ class PlayerActivity : AppCompatActivity() {
             setPadding(dp(20), dp(20), dp(20), dp(16))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(
-                dp(400),
+                resources.getDimensionPixelSize(R.dimen.cr_menu_w),
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.END or Gravity.CENTER_VERTICAL
             ).apply {
@@ -454,6 +527,18 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    /** Ícono de línea para el marcador (emoji) que antecede al texto de cada opción del menú. */
+    private fun menuIconFor(marker: String): Int = when (marker) {
+        "🔊" -> R.drawable.ic_cr_audio
+        "💬" -> R.drawable.ic_cr_subtitles
+        "🎥" -> R.drawable.ic_cr_source
+        "🔎" -> R.drawable.ic_cr_search
+        "✕" -> R.drawable.ic_cr_close
+        "▶" -> R.drawable.ic_cr_play
+        "‹" -> R.drawable.ic_cr_back
+        else -> 0
+    }
+
     private fun renderOverlayMenu(title: String, items: List<Pair<String, () -> Unit>>) {
         val overlay = settingsOverlay ?: return
         val container = overlayItemsContainer ?: return
@@ -461,6 +546,10 @@ class PlayerActivity : AppCompatActivity() {
         container.removeAllViews()
 
         items.forEachIndexed { idx, (label, onClick) ->
+            // "🔊  Audio" -> ícono de línea + "Audio" (el texto de cada opción no cambia)
+            val split = label.split("  ", limit = 2)
+            val iconRes = if (split.size == 2) menuIconFor(split[0].trim()) else 0
+            val shownText = if (iconRes != 0) split[1] else label
             val normalBg = GradientDrawable().apply {
                 setColor(0x14FFFFFF)
                 cornerRadius = dp(12).toFloat()
@@ -474,10 +563,17 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             val btn = Button(this).apply {
-                text = label
+                text = shownText
                 isAllCaps = false
-                textSize = 15f
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.cr_menu_text))
                 maxLines = 2
+                if (iconRes != 0) {
+                    val d = ContextCompat.getDrawable(this@PlayerActivity, iconRes)?.mutate()
+                    d?.setBounds(0, 0, dp(20), dp(20))
+                    setCompoundDrawablesRelative(d, null, null, null)
+                    compoundDrawablePadding = dp(14)
+                    compoundDrawableTintList = ColorStateList.valueOf(Color.WHITE)
+                }
                 stateListAnimator = null
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -513,52 +609,59 @@ class PlayerActivity : AppCompatActivity() {
         setStroke(dp(2), stroke)
     }
 
-    /** Resalta con naranja el botón que tiene el foco (control remoto). */
-    private fun styleFocus(v: View?) {
+    /** Fondo redondo (círculo en los botones de 56 a 68 dp). */
+    private fun circleBg(fill: Int, stroke: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(40).toFloat()
+        setStroke(dp(3), stroke)
+    }
+
+    /** Botones de control "de cristal": translúcidos en reposo y naranja sólido con el foco. */
+    private fun styleFocus(v: View?, solidWhite: Boolean = false) {
         if (v == null) return
-        val normal = roundedBg(Color.TRANSPARENT, Color.TRANSPARENT)
-        val focused = roundedBg(0x38F47521, 0xFFF47521.toInt())
+        val normal = circleBg(if (solidWhite) 0xFFFFFFFF.toInt() else 0x2EFFFFFF, Color.TRANSPARENT)
+        val focused = circleBg(0xFFF47521.toInt(), Color.WHITE)
+        // Botón central: blanco con ícono oscuro; con el foco, naranja con ícono blanco
+        fun tint(f: Boolean) {
+            (v as? ImageView)?.imageTintList =
+                ColorStateList.valueOf(if (solidWhite && !f) 0xFF15151C.toInt() else Color.WHITE)
+        }
         v.background = normal
-        v.setOnFocusChangeListener { view, f -> view.background = if (f) focused else normal }
+        tint(false)
+        v.setOnFocusChangeListener { view, f -> view.background = if (f) focused else normal; tint(f) }
     }
 
     /** Botón "siguiente episodio" (definido en el XML, a la derecha de adelantar). */
     private fun installNextButton() {
         val btn = findViewById<View>(R.id.cr_next_btn)
         styleFocus(findViewById(androidx.media3.ui.R.id.exo_rew))
-        styleFocus(findViewById(androidx.media3.ui.R.id.exo_play_pause))
+        styleFocus(findViewById(androidx.media3.ui.R.id.exo_play_pause), true)
         styleFocus(findViewById(androidx.media3.ui.R.id.exo_ffwd))
+        // Íconos propios (además del reemplazo por nombre en res/values/cr_exo_icons.xml)
+        findViewById<ImageView>(androidx.media3.ui.R.id.exo_rew)?.setImageResource(R.drawable.ic_cr_rew10)
+        findViewById<ImageView>(androidx.media3.ui.R.id.exo_ffwd)?.setImageResource(R.drawable.ic_cr_ffwd10)
+        val ppBtn = findViewById<ImageView>(androidx.media3.ui.R.id.exo_play_pause)
+        fun setPlayIcon(playing: Boolean) {
+            ppBtn?.setImageResource(if (playing) R.drawable.ic_cr_pause else R.drawable.ic_cr_play)
+        }
+        setPlayIcon(exoPlayer?.playWhenReady ?: true)
+        exoPlayer?.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                setPlayIcon(playWhenReady)
+            }
+        })
         if (btn == null || !hasNextEpisode()) return
         styleFocus(btn)
         btn.visibility = View.VISIBLE
         btn.setOnClickListener { requestEpisode(epNum + 1) }
     }
 
-    /** Pestaña pequeña en el borde derecho (‹) que abre la lista de episodios. */
+    /** Píldora "Episodios" (abajo a la derecha, junto a Audio y subtítulos): abre la lista de episodios. */
     private fun installEpisodesTab() {
         if (!(epNum > 0 && epMax != 1)) return
-        val normal = GradientDrawable().apply {
-            setColor(0xCC1B1B3A.toInt())
-            cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f, dp(22).toFloat(), dp(22).toFloat())
-        }
-        val focused = GradientDrawable().apply {
-            setColor(0xCCF47521.toInt())
-            cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f, dp(22).toFloat(), dp(22).toFloat())
-        }
-        val tab = TextView(this).apply {
-            text = "‹"
-            textSize = 26f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = normal
-            isFocusable = true
-            visibility = View.GONE
-            setOnFocusChangeListener { v, f -> v.background = if (f) focused else normal }
-            setOnClickListener { showEpisodesDialog() }
-        }
-        episodesTab = tab
-        rootLayout?.addView(tab, FrameLayout.LayoutParams(dp(30), dp(96), Gravity.END or Gravity.CENTER_VERTICAL))
-        if (playerView?.isControllerFullyVisible == true) tab.visibility = View.VISIBLE
+        val btn = findViewById<Button>(R.id.cr_episodes_btn) ?: return
+        btn.visibility = View.VISIBLE
+        btn.setOnClickListener { showEpisodesDialog() }
     }
 
     /** Guarda "animeId|episodio|posiciónMs|duraciónMs" para reanudar y para "Continuar viendo". */
@@ -782,6 +885,7 @@ override fun onDestroy() {
     android.util.Log.d("CR_TV", "PLAYER onDestroy isFinishing=$isFinishing ep=$epNum")
 progressHandler.removeCallbacks(progressRunnable)
 progressHandler.removeCallbacks(hideRunnable)
+progressHandler.removeCallbacks(remainingRunnable)
 saveProgress()
 super.onDestroy()
 exoPlayer?.release()

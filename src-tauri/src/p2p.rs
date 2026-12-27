@@ -15,11 +15,27 @@ mod imp {
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     /// Puerto local propio (distinto del 3030 por defecto de rqbit, para no chocar con otro rqbit).
     const PORT: u16 = 38930;
+
+    /// Topes para que rqbit no sature la red (sin ellos llegó a ~600 Mbps y cortaba el internet
+    /// de toda la red). Valores en bytes por segundo. 25 MB/s (200 Mbps) sobra para ver un
+    /// episodio o una película (el video necesita 1-3 MB/s) y deja aire a la red compartida.
+    /// Solo afecta al modo sin TorBox en PC.
+    const LIMITE_BAJADA_BPS: u32 = 25_000_000;
+    const LIMITE_SUBIDA_BPS: u32 = 524_288;
+    /// Máximo de peers conectados por torrent.
+    const LIMITE_PEERS: u32 = 40;
+
+    /// Segundos desde la primera línea P2P de esta ejecución ("+12.3s"): sirve para medir
+    /// cuánto tarda cada paso (el log de desarrollo no trae hora).
+    fn marca_t() -> String {
+        static T0: OnceLock<Instant> = OnceLock::new();
+        format!("+{:.1}s", T0.get_or_init(Instant::now).elapsed().as_secs_f32())
+    }
 
     static FORCED: AtomicBool = AtomicBool::new(false);
     static SERVER: Mutex<Option<Child>> = Mutex::new(None);
@@ -93,8 +109,18 @@ mod imp {
         let mut cmd = Command::new(&exe);
         cmd.arg("--http-api-listen-addr")
             .arg(format!("127.0.0.1:{}", PORT))
+            .arg("--ratelimit-download")
+            .arg(LIMITE_BAJADA_BPS.to_string())
+            .arg("--ratelimit-upload")
+            .arg(LIMITE_SUBIDA_BPS.to_string())
+            .arg("--peer-limit")
+            .arg(LIMITE_PEERS.to_string())
             .arg("server")
             .arg("start")
+            // Sin esto rqbit guarda su estado en disco y al abrir la app REANUDA todos los
+            // torrents de ejecuciones anteriores (llegaron a ser 15 vivos a la vez, miles de
+            // conexiones y el internet cortado). Cada ejecución debe empezar limpia.
+            .arg("--disable-persistence")
             .arg(&dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -117,7 +143,7 @@ mod imp {
             }
             *g = Some(child);
         }
-        dlog!("[P2P] rqbit iniciado en el puerto {} ({})", PORT, exe.display());
+        dlog!("[P2P {}] rqbit iniciado en el puerto {} ({})", marca_t(), PORT, exe.display());
 
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(20) {
@@ -288,7 +314,7 @@ mod imp {
             }
         }
 
-        dlog!("[P2P] Agregando torrent {} (esperando metadatos por DHT/trackers)...", hash);
+        dlog!("[P2P {}] Agregando torrent {} (esperando metadatos por DHT/trackers)...", marca_t(), hash);
         let resp = c
             .post(format!("{}/torrents?overwrite=true", base()))
             .body(with_trackers(magnet))
@@ -298,6 +324,13 @@ mod imp {
         let resp = match resp {
             Ok(r) => r,
             Err(e) => {
+                dlog!(
+                    "[P2P {}] No se pudo agregar el torrent {} ({}): {}",
+                    marca_t(),
+                    hash,
+                    if e.is_timeout() { "sin metadatos en el plazo" } else { "error" },
+                    e
+                );
                 // Se abandona este torrent para que no siga buscando en segundo plano
                 let _ = c
                     .post(format!("{}/torrents/{}/delete", base(), hash))
@@ -355,7 +388,7 @@ mod imp {
                 short(&text)
             ));
         }
-        dlog!("[P2P] {} archivos en el torrent", files.len());
+        dlog!("[P2P {}] {} archivos en el torrent", marca_t(), files.len());
 
         let pick = match movie_titles {
             Some(w) => pick_movie_file(&files, w),
@@ -364,6 +397,16 @@ mod imp {
         let idx = match pick.index {
             Some(i) => i,
             None => {
+                dlog!("[P2P {}] Sin ganador claro ({}). Mejores: {:?}", marca_t(), pick.note, pick.top);
+                dlog!(
+                    "[P2P {}] Archivos del torrent (hasta 15): {:?}",
+                    marca_t(),
+                    files
+                        .iter()
+                        .take(15)
+                        .map(|(n, sz)| format!("{} ({} MB)", n, sz / 1_000_000))
+                        .collect::<Vec<_>>()
+                );
                 return Err(if movie_titles.is_some() {
                     format!("Ningún archivo del torrent es claramente la película ({}).", pick.note)
                 } else {
@@ -374,7 +417,7 @@ mod imp {
                 });
             }
         };
-        dlog!("[P2P] Archivo elegido #{}: {}", idx, files[idx].0);
+        dlog!("[P2P {}] Archivo elegido #{}: {}", marca_t(), idx, files[idx].0);
 
         // Solo se descarga el archivo elegido
         let _ = c

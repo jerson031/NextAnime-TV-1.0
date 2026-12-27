@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Medidas del reproductor: celular (más compacto). La TV las reemplaza en values-television. -->
+<resources>
+    <dimen name="cr_scrim_top_h">120dp</dimen>
+    <dimen name="cr_scrim_bottom_h">190dp</dimen>
+    <dimen name="cr_pad_h">20dp</dimen>
+    <dimen name="cr_pad_top">12dp</dimen>
+    <dimen name="cr_pad_bottom">14dp</dimen>
+    <dimen name="cr_title_gap">14dp</dimen>
+    <dimen name="cr_pill_h">34dp</dimen>
+    <dimen name="cr_pill_radius">17dp</dimen>
+    <dimen name="cr_pill_pad_h">16dp</dimen>
+    <dimen name="cr_pill_icon">16dp</dimen>
+    <dimen name="cr_pill_text">12sp</dimen>
+    <dimen name="cr_title_text">18sp</dimen>
+    <dimen name="cr_sub_text">12sp</dimen>
+    <dimen name="cr_time_text">12sp</dimen>
+    <dimen name="cr_btn">40dp</dimen>
+    <dimen name="cr_btn_play">48dp</dimen>
+    <dimen name="cr_btn_pad">9dp</dimen>
+    <dimen name="cr_btn_gap">8dp</dimen>
+    <dimen name="cr_menu_w">320dp</dimen>
+    <dimen name="cr_menu_text">14sp</dimen>
+</resources>
