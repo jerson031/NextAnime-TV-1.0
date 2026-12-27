@@ -1,7 +1,7 @@
 {
   "$schema": "https://tauri.app",
   "productName": "NextAnime TV",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "com.nextanime.tv",
   "build": {
     "frontendDist": "../src"

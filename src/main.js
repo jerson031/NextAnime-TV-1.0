@@ -3528,6 +3528,8 @@ function renderSettingsTabPC() {
     if (!window.AndroidExo) segmentos("Uso de red del reproductor", RED_OPCIONES, crRedActual(), setRed);
   } else if (crSetSeccion === "acerca") {
     const esAndroid = !!(window.AndroidExo && typeof window.AndroidExo.updateStart === "function");
+    // La versión instalada se lee al abrir la pantalla (antes solo aparecía tras buscar)
+    if (!crUpd.actual) updVersionActual().then(function (v) { crUpd.actual = v; updRepintar(); });
     const e = crUpd.estado;
     let d1 = "Versión instalada: " + (crUpd.actual || "…");
     if (e === "buscando") d1 = "Buscando actualizaciones…";
