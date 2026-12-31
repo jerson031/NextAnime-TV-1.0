@@ -1,7 +1,9 @@
 package com.nextanime.tv
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import java.io.File
 
 /**
@@ -33,6 +35,37 @@ object DeviceProfile {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** Ajuste "Subtítulos con estilo" (archivo kv_subs_estilo.json): auto | estilo | simple. */
+    fun subsEstiloModo(ctx: Context): String {
+        return try {
+            val f = File(ctx.filesDir, "kv_subs_estilo.json")
+            if (!f.exists()) return "auto"
+            val v = f.readText(Charsets.UTF_8).trim().trim('"').lowercase()
+            if (v == "estilo" || v == "simple") v else "auto"
+        } catch (_: Exception) {
+            "auto"
+        }
+    }
+
+    fun isTv(ctx: Context): Boolean {
+        return try {
+            val um = ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+            um.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * true = subtítulos ASS con estilo (libass). En "auto" solo en TV que no sea de gama baja:
+     * en algunos teléfonos libass dibuja el texto sin espacios y con colores raros.
+     */
+    fun useStyledSubs(ctx: Context): Boolean = when (subsEstiloModo(ctx)) {
+        "estilo" -> true
+        "simple" -> false
+        else -> !isLowEnd(ctx) && isTv(ctx)
     }
 
     fun totalRamMb(ctx: Context): Long {

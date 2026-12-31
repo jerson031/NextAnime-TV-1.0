@@ -2158,11 +2158,18 @@ function formatCountdown(airingAtSecs) {
   return "en " + d + (d === 1 ? " día" : " días") + (dia ? " (" + dia + ")" : "");
 }
 
-// Quita los episodios con número mayor al total conocido del anime (son de otra temporada)
-function episodiosEnRango(list, anime) {
+// Limpia la lista de fotos de episodios. Con "estricto" (lista de AniList, que a veces es de otra
+// temporada) una lista dudosa se descarta entera y la ficha usa el respaldo de Kitsu.
+function episodiosEnRango(list, anime, estricto) {
   if (!Array.isArray(list)) return [];
   const total = (anime && (anime.total_episodes || 0)) || 0;
   if (total <= 0) return list;
+  if (estricto) {
+    // Un número mayor al total: la lista es de una serie más larga (varias temporadas juntas)
+    if (list.some(function (e) { return e && e.number > total; })) return [];
+    // Anime terminado y la lista cubre menos del 60 %: suele ser de otra temporada
+    if (anime && anime.status === "FINISHED" && list.length < total * 0.6) return [];
+  }
   return list.filter(function (e) { return e && e.number >= 1 && e.number <= total; });
 }
 
@@ -2224,7 +2231,7 @@ async function loadDetailInfo(anime) {
   try { d = await invoke("get_anime_detail", { id: anime.id }); } catch (_) { return; }
   // Si mientras tanto se abrió otra ficha, esta respuesta ya no sirve
   if (token !== detailInfoToken || !d) return;
-  d.episodes = episodiosEnRango(d.episodes, anime);
+  d.episodes = episodiosEnRango(d.episodes, anime, true);
   if (Array.isArray(d.episodes) && d.episodes.length) {
     detailThumbs = new Map(d.episodes.map(function (e) { return [e.number, e]; }));
     detailThumbsFor = anime.id;
@@ -2818,6 +2825,28 @@ const PERFIL_OPCIONES = [
   { id: "low", titulo: "Liviano", desc: "Para equipos con poca memoria: menos animaciones y subtítulos más simples." },
   { id: "normal", titulo: "Normal", desc: "Todos los efectos y la mejor calidad. Para equipos potentes." },
 ];
+
+/* Subtítulos con estilo (solo Android). auto = con estilo en TV y simples en teléfonos */
+const SUBS_ESTILO_OPCIONES = [
+  { id: "auto", titulo: "Automático", desc: "Con estilo en TV; en teléfonos, simples (más fiables)." },
+  { id: "estilo", titulo: "Con estilo", desc: "Respeta carteles y efectos de los fansubs. Puede verse mal en algunos teléfonos." },
+  { id: "simple", titulo: "Simple", desc: "Texto blanco con borde negro, siempre legible." },
+];
+
+function crSubsEstilo() {
+  try {
+    const v = String(nativeRead("subs_estilo") || "").replace(/"/g, "").trim();
+    if (v === "estilo" || v === "simple") return v;
+  } catch (_) { }
+  return "auto";
+}
+
+function setSubsEstilo(id) {
+  nativeWrite("subs_estilo", id);
+  renderSettingsTab();
+  updateFocus();
+  showInfoToast("Subtítulos: " + (SUBS_ESTILO_OPCIONES.find(function (o) { return o.id === id; }) || {}).titulo + " (se aplica al abrir el siguiente episodio)");
+}
 
 /* Modo de audio. normal = como siempre | latino (beta) = botón extra en el selector para buscar doblaje latino */
 const AUDIO_OPCIONES = [
@@ -3524,6 +3553,7 @@ function renderSettingsTabPC() {
         }
       } catch (_) { }
     }
+    if (window.AndroidExo) segmentos("Subtítulos con estilo", SUBS_ESTILO_OPCIONES, crSubsEstilo(), setSubsEstilo);
     segmentos("Audio de los episodios", AUDIO_OPCIONES, crAudioModo(), setAudioModo);
     if (!window.AndroidExo) segmentos("Uso de red del reproductor", RED_OPCIONES, crRedActual(), setRed);
   } else if (crSetSeccion === "acerca") {

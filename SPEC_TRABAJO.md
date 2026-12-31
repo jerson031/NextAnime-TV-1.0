@@ -279,3 +279,9 @@ Estado: `[~]` aplicado, **sin compilar ni probar**.
 
 ## Lista de episodios del reproductor de PC (2026-12-27)
 Estado: `[~]` aplicado, sin probar. Al abrir el panel "Episodios" (tecla E o botón), la lista se centra en el episodio que se reproduce (antes empezaba arriba: el `scrollIntoView` se ejecutaba con el panel aún oculto y no hacía nada). Función `centrarEpisodioActualOsd` en `main.js`. Solo PC (el panel no existe en Android).
+
+## Fotos de otra temporada y subtítulos en teléfonos (2026-12-31)
+Estado: `[~]` aplicado, **sin compilar ni probar** (hace falta `cargo`-no cambia-, compilar APK y probar en teléfono).
+- **Fotos (JoJo DiU mostraba otra temporada):** `episodiosEnRango(list, anime, estricto)` en `main.js`. Para AniList (estricto): se descarta la lista entera si algún número supera el total del anime, o si el anime está FINISHED y la lista cubre menos del 60 %. En ambos casos entra Kitsu. Para Kitsu solo se quitan los números mayores al total.
+- **Subtítulos (teléfono: sin espacios y colores raros por libass):** nuevo ajuste Android "Subtítulos con estilo" (auto | estilo | simple), `DeviceProfile.useStyledSubs`. Auto = con estilo solo en TV que no sea de gama baja; en teléfonos, simples. Antes dependía de "gama baja", que también apaga fotos y animaciones. `PlayerActivity.kt` elige la fábrica de medios con este ajuste. El control está solo en el diseño nuevo de Ajustes (el clásico no lo tiene).
+- Pruebas: JoJo DiU en teléfono (fotos de su temporada o carátulas, nunca de otra); mismo episodio con subtítulos: simples en auto, con estilo si se elige "Con estilo"; TV sigue con estilo en auto.

@@ -133,6 +133,8 @@ class PlayerActivity : AppCompatActivity() {
         // Perfil de equipo: en gama baja (poca RAM) el buffer es más pequeño y con tope de bytes
         val lowEnd = DeviceProfile.isLowEnd(this)
         Log.d("CR_TV", "Perfil de rendimiento: ${if (lowEnd) "liviano" else "normal"} (modo=${DeviceProfile.mode(this)}, RAM=${DeviceProfile.totalRamMb(this)} MB)")
+        val styledSubs = DeviceProfile.useStyledSubs(this)
+        Log.d("CR_TV", "Subtítulos: ${if (styledSubs) "con estilo (libass)" else "simples"} (modo=${DeviceProfile.subsEstiloModo(this)}, TV=${DeviceProfile.isTv(this)})")
         val loadControl = if (lowEnd) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
@@ -179,8 +181,8 @@ class PlayerActivity : AppCompatActivity() {
             .experimentalParseSubtitlesDuringExtraction(false)
 
         val player = ExoPlayer.Builder(this, renderersFactory)
-            // En gama baja se evita libass (ASS con estilo): consume mucha CPU y memoria
-            .setMediaSourceFactory(if (lowEnd) safeMediaSourceFactory else normalMediaSourceFactory)
+            // Subtítulos con estilo (libass) solo si el ajuste lo permite (ver DeviceProfile.useStyledSubs)
+            .setMediaSourceFactory(if (styledSubs) normalMediaSourceFactory else safeMediaSourceFactory)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .setLoadControl(loadControl)
